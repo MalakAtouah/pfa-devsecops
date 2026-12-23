@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% macro button(url, label) %}
+<form method="post" action="{{ url }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button>{{ label }}</button>
+</form>
+{% endmacro %}
+{% block content %}
+<h1>Mes tâches</h1>
+<form method="post" action="{{ url_for('add_task') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>Nouvelle tâche <input name="title" maxlength="200" required></label>
+  <button>Ajouter</button>
+</form>
+<ul>
+  {% for task in tasks %}
+  <li>
+    <span class="{{ 'done' if task.done }}">{{ task.title }}</span>
+    {{ button(url_for('toggle_task', task_id=task.id), 'Rouvrir' if task.done else 'Terminer') }}
+    {{ button(url_for('delete_task', task_id=task.id), 'Supprimer') }}
+  </li>
+  {% else %}
+  <li>Aucune tâche.</li>
+  {% endfor %}
+</ul>
+{{ button(url_for('logout'), 'Déconnexion') }}
+{% endblock %}
