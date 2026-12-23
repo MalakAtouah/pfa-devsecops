@@ -1,0 +1,6 @@
+# Exceptions ZAP : visibles dans le rapport, mais non bloquantes.
+# Toute autre alerte bloque le pipeline.
+10031	INFO	Faux positif : ZAP reconnait le jeton anti-CSRF du formulaire
+10049	INFO	Information sur la mise en cache, pas une faille
+10111	INFO	ZAP a reconnu la page de connexion, pas une faille
+10112	INFO	ZAP a reconnu le cookie de session, pas une faille

@@ -7,6 +7,20 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_wtf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
 
+SECURITY_HEADERS = {
+    # Seules les ressources de notre site sont chargees, jamais dans un cadre.
+    "Content-Security-Policy": (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), geolocation=(), microphone=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+
 db = SQLAlchemy()
 csrf = CSRFProtect()
 
@@ -64,6 +78,14 @@ def register_routes(app):
         if request.path.startswith("/api/"):
             return jsonify(error="authentification requise"), 401
         return redirect(url_for("login"))
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers.update(SECURITY_HEADERS)
+        if request.endpoint != "static":
+            # Pages personnelles : ne pas les garder en cache.
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/health")
     def health():
