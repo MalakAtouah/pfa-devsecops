@@ -148,9 +148,10 @@ jobs:
       - name: Attaquer l'application (OWASP ZAP)
         run: |
           mkdir -p /tmp/zap && chmod 777 /tmp/zap
+          cp zap-rules.tsv /tmp/zap/
           docker run --rm --network host -v /tmp/zap:/zap/wrk \
             ghcr.io/zaproxy/zaproxy:2.17.1 zap-baseline.py \
-            -t http://localhost:5000 -r zap.html -J zap.json
+            -t http://localhost:5000 -r zap.html -J zap.json -c zap-rules.tsv
 
       - name: Journaux de l'application
         if: failure()
