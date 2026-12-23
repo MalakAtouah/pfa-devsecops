@@ -57,3 +57,12 @@ def test_search_blocks_sql_injection(app):
     client = connect(app, "malak")
     attack = "zz' UNION SELECT id, username FROM users --"
     assert client.get("/api/search", query_string={"q": attack}).json == []
+
+
+def test_security_headers(app):
+    client = app.test_client()
+    for page in ("/login", "/static/style.css"):
+        headers = client.get(page).headers
+        assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        assert headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get("/login").headers["Cache-Control"] == "no-store"
