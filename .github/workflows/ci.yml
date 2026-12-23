@@ -56,6 +56,13 @@ jobs:
           docker run --rm -i hadolint/hadolint:v2.17.0
           hadolint --failure-threshold warning - < Dockerfile
 
+      - name: Infrastructure (Checkov)
+        id: checkov
+        continue-on-error: true
+        run: >
+          pipx run checkov==3.4.16 -d . --quiet --compact
+          --framework dockerfile github_actions
+
       - name: Dependances (Trivy)
         id: dependances
         continue-on-error: true
@@ -101,6 +108,7 @@ jobs:
             Gitleaks=${{ steps.gitleaks.outcome }}
             Semgrep=${{ steps.semgrep.outcome }}
             Hadolint=${{ steps.hadolint.outcome }}
+            Checkov=${{ steps.checkov.outcome }}
             Trivy-dependances=${{ steps.dependances.outcome }}
             Trivy-rapport=${{ steps.rapport.outcome }}
             Trivy-image=${{ steps.image.outcome }}
@@ -115,3 +123,64 @@ jobs:
             fi
           done
           exit $code
+
+      - name: Transmettre l'image verifiee
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: /tmp/rapports/image.tar
+          retention-days: 1
+
+  # Uniquement sur main, et seulement si build et securite sont verts.
+  publication:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, securite]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+          path: /tmp/image
+      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publier l'image
+        run: |
+          DEPOT="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load -i /tmp/image/image.tar
+          docker tag monapp:ci "$DEPOT:$GITHUB_SHA"
+          docker push "$DEPOT:$GITHUB_SHA"
+          IMAGE=$(docker inspect --format '{{index .RepoDigests 0}}' "$DEPOT:$GITHUB_SHA")
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Generer le SBOM (Syft)
+        run: >
+          docker run --rm -v /tmp/image:/image anchore/syft:v1.58.0
+          scan docker-archive:/image/image.tar
+          -o cyclonedx-json > sbom.json
+
+      - name: Signer l'image et le SBOM (Cosign)
+        run: |
+          cosign sign --yes "$IMAGE"
+          cosign attest --yes --type cyclonedx --predicate sbom.json "$IMAGE"
+
+      - name: Verifier la signature
+        run: |
+          cosign verify "$IMAGE" \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Image publiee et signee : $IMAGE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: sbom.json
