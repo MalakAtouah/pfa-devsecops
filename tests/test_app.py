@@ -43,3 +43,17 @@ def test_tasks_are_private(app):
     bob = connect(app, "bob")
     assert bob.get("/api/tasks").json == []
     assert bob.post("/tasks/1/delete").status_code == 404
+
+
+def test_search(app):
+    connect(app, "alice").post("/tasks", data={"title": "Rapport secret"})
+    bob = connect(app, "bob")
+    bob.post("/tasks", data={"title": "Rapport PFA"})
+    found = bob.get("/api/search", query_string={"q": "Rapport"}).json
+    assert [t["title"] for t in found] == ["Rapport PFA"]
+
+
+def test_search_blocks_sql_injection(app):
+    client = connect(app, "malak")
+    attack = "zz' UNION SELECT id, username FROM users --"
+    assert client.get("/api/search", query_string={"q": attack}).json == []

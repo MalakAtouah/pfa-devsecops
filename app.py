@@ -138,3 +138,11 @@ def register_routes(app):
     def api_tasks():
         return jsonify([{"id": t.id, "title": t.title, "done": t.done}
                         for t in user_tasks()])
+
+    @app.get("/api/search")
+    def api_search():
+        word = request.args.get("q", "")
+        query = db.select(Task).filter_by(user_id=session["user_id"]).where(
+            Task.title.contains(word, autoescape=True)).order_by(Task.id)
+        return jsonify([{"id": t.id, "title": t.title}
+                        for t in db.session.scalars(query)])
