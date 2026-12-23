@@ -19,7 +19,7 @@ jobs:
       - name: Construire l'image
         run: docker build -t monapp:ci .
 
-  # Mode alerte : continue-on-error signale les failles sans bloquer.
+  # Mode bloquant : tous les outils s'executent, puis la quality gate decide.
   securite:
     runs-on: ubuntu-latest
     steps:
@@ -33,14 +33,16 @@ jobs:
         run: mkdir -p /tmp/rapports && chmod 777 /tmp/rapports
 
       - name: Secrets (Gitleaks)
+        id: gitleaks
         continue-on-error: true
         run: >
           docker run --rm -v "$PWD:/repo" -v /tmp/rapports:/rapports
           ghcr.io/gitleaks/gitleaks:v8.30.1
-          git /repo --redact --verbose
+          git /repo --log-opts=HEAD --redact --verbose
           --report-format json --report-path /rapports/gitleaks.json
 
       - name: Code source (Semgrep)
+        id: semgrep
         continue-on-error: true
         run: |
           pip install semgrep==1.190.0
@@ -48,12 +50,14 @@ jobs:
             --json-output=/tmp/rapports/semgrep.json
 
       - name: Dockerfile (Hadolint)
+        id: hadolint
         continue-on-error: true
         run: >
           docker run --rm -i hadolint/hadolint:v2.17.0
           hadolint --failure-threshold warning - < Dockerfile
 
       - name: Dependances (Trivy)
+        id: dependances
         continue-on-error: true
         run: >
           docker run --rm -v "$PWD:/src:ro" -v /tmp/trivy:/root/.cache
@@ -67,6 +71,7 @@ jobs:
           chmod 644 /tmp/rapports/image.tar
 
       - name: Image, rapport complet (Trivy)
+        id: rapport
         continue-on-error: true
         run: >
           docker run --rm -v /tmp/rapports:/rapports -v /tmp/trivy:/root/.cache
@@ -75,6 +80,7 @@ jobs:
           --format json --output /rapports/trivy-image.json
 
       - name: Image, failles corrigeables (Trivy)
+        id: image
         continue-on-error: true
         run: >
           docker run --rm -v /tmp/rapports:/rapports -v /tmp/trivy:/root/.cache
@@ -88,3 +94,24 @@ jobs:
         with:
           name: rapports-securite
           path: /tmp/rapports/*.json
+
+      - name: Quality gate
+        env:
+          RESULTATS: >-
+            Gitleaks=${{ steps.gitleaks.outcome }}
+            Semgrep=${{ steps.semgrep.outcome }}
+            Hadolint=${{ steps.hadolint.outcome }}
+            Trivy-dependances=${{ steps.dependances.outcome }}
+            Trivy-rapport=${{ steps.rapport.outcome }}
+            Trivy-image=${{ steps.image.outcome }}
+        run: |
+          code=0
+          for r in $RESULTATS; do
+            if [ "${r#*=}" = "success" ]; then
+              echo "OK      ${r%%=*}"
+            else
+              echo "BLOQUE  ${r%%=*}"
+              code=1
+            fi
+          done
+          exit $code
