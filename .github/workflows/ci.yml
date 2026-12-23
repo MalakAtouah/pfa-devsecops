@@ -132,10 +132,41 @@ jobs:
           path: /tmp/rapports/image.tar
           retention-days: 1
 
-  # Uniquement sur main, et seulement si build et securite sont verts.
+  # Preproduction ephemere : l'application est lancee puis attaquee par ZAP.
+  dast:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Deployer en staging
+        run: |
+          echo "SECRET_KEY=$(openssl rand -hex 32)" > .env
+          echo "DB_PASSWORD=$(openssl rand -hex 16)" >> .env
+          docker compose up --build -d --wait --wait-timeout 120
+          curl --fail --silent --show-error http://localhost:5000/health
+
+      - name: Attaquer l'application (OWASP ZAP)
+        run: |
+          mkdir -p /tmp/zap && chmod 777 /tmp/zap
+          docker run --rm --network host -v /tmp/zap:/zap/wrk \
+            ghcr.io/zaproxy/zaproxy:2.17.1 zap-baseline.py \
+            -t http://localhost:5000 -r zap.html -J zap.json
+
+      - name: Journaux de l'application
+        if: failure()
+        run: docker compose logs web
+
+      - name: Conserver le rapport ZAP
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rapport-zap
+          path: /tmp/zap/
+
+  # Uniquement sur main, et seulement si tous les controles sont verts.
   publication:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build, securite]
+    needs: [build, securite, dast]
     runs-on: ubuntu-latest
     permissions:
       contents: read
