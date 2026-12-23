@@ -159,7 +159,10 @@ jobs:
           docker load -i /tmp/image/image.tar
           docker tag monapp:ci "$DEPOT:$GITHUB_SHA"
           docker push "$DEPOT:$GITHUB_SHA"
-          IMAGE=$(docker inspect --format '{{index .RepoDigests 0}}' "$DEPOT:$GITHUB_SHA")
+          # Garder l'adresse du registre, pas le nom local "monapp".
+          IMAGE=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            "$DEPOT:$GITHUB_SHA" | grep "^$DEPOT@" | head -1)
+          test -n "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       - name: Generer le SBOM (Syft)
