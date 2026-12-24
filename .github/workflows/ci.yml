@@ -61,7 +61,7 @@ jobs:
         continue-on-error: true
         run: >
           pipx run checkov==3.4.16 -d . --quiet --compact
-          --framework dockerfile github_actions
+          --framework dockerfile github_actions ansible
 
       - name: Dependances (Trivy)
         id: dependances
