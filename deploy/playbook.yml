@@ -1,0 +1,85 @@
+- name: Deployer l'application en production
+  hosts: production
+  gather_facts: false
+  vars:
+    depot: MalakAtouah/pfa-devsecops
+    registre: "ghcr.io/{{ depot | lower }}"
+    dossier: "{{ lookup('env', 'HOME') }}/pfa-prod"
+    cosign: "{{ dossier }}/cosign-v3.1.7"
+  tasks:
+    - name: Creer le dossier de production
+      ansible.builtin.file:
+        path: "{{ dossier }}"
+        state: directory
+        mode: "0700"
+
+    - name: Installer Cosign (version et empreinte fixees)
+      ansible.builtin.get_url:
+        url: https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64
+        dest: "{{ cosign }}"
+        checksum: sha256:51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+        mode: "0755"
+
+    - name: Telecharger l'image publiee par le pipeline
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ registre }}:{{ version }}"]
+      changed_when: true
+
+    - name: Lire l'empreinte de l'image
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{% raw %}{{json .RepoDigests}}{% endraw %}", "{{ registre }}:{{ version }}"]
+      register: empreintes
+      changed_when: false
+
+    - name: Retenir l'adresse exacte de l'image
+      ansible.builtin.set_fact:
+        image: "{{ empreintes.stdout | from_json | select('match', registre ~ '@sha256:') | first }}"
+
+    - name: Verifier la signature (arret immediat si elle est invalide)
+      ansible.builtin.command:
+        argv:
+          - "{{ cosign }}"
+          - verify
+          - "{{ image }}"
+          - --certificate-identity
+          - "https://github.com/{{ depot }}/.github/workflows/ci.yml@refs/heads/main"
+          - --certificate-oidc-issuer
+          - https://token.actions.githubusercontent.com
+      changed_when: false
+
+    - name: Creer les secrets de production (une seule fois)
+      ansible.builtin.copy:
+        dest: "{{ dossier }}/.env"
+        content: |
+          SECRET_KEY={{ lookup('ansible.builtin.password', '/dev/null', length=64, chars=['ascii_letters', 'digits']) }}
+          DB_PASSWORD={{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+        mode: "0600"
+        force: false
+      no_log: true
+
+    - name: Copier le fichier Compose
+      ansible.builtin.copy:
+        src: compose.prod.yml
+        dest: "{{ dossier }}/compose.yml"
+        mode: "0600"
+
+    - name: Lancer l'application verifiee
+      ansible.builtin.command:
+        argv: [docker, compose, up, -d, --wait, --wait-timeout, "120"]
+        chdir: "{{ dossier }}"
+      environment:
+        IMAGE: "{{ image }}"
+      changed_when: true
+
+    - name: Controler que l'application repond
+      # checkov:skip=CKV2_ANSIBLE_1:Controle local, le trafic ne quitte pas la machine
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/health
+      register: sante
+      until: sante.status == 200
+      retries: 10
+      delay: 3
+
+    - name: Afficher le resultat
+      ansible.builtin.debug:
+        msg: "PRODUCTION OK : http://localhost:8080 avec {{ image }}"
